@@ -43,7 +43,15 @@ try {
   $hooksDst = Join-Path $target "git-hooks"; New-Item -ItemType Directory -Path $hooksDst -Force | Out-Null
   Copy-Item -Path (Join-Path $src.FullName "git-hooks\*") -Destination $hooksDst -Recurse -Force
   Copy-Item -LiteralPath (Join-Path $src.FullName "package.json") -Destination (Join-Path $target "package.json") -Force
-  Write-Host "已安装自检工具（npm test = L1-L7 + 单测）；git-hooks 已拷贝但默认不启用"
+  Write-Host "已安装自检工具（npm test = L1-L8 + 单测）；git-hooks 已拷贝但默认不启用"
+
+  # 3b. dsh/AGENTS.md — DSH 用户级规则源（check-rules.mjs --sync-dsh 据此同步 ~/.dsh/AGENTS.md）
+  $dshSrc = Join-Path $src.FullName "dsh\AGENTS.md"
+  if (Test-Path -LiteralPath $dshSrc) {
+    $dshDst = Join-Path $target "dsh"; New-Item -ItemType Directory -Path $dshDst -Force | Out-Null
+    Copy-Item -LiteralPath $dshSrc -Destination (Join-Path $dshDst "AGENTS.md") -Force
+    Write-Host "已安装 dsh/AGENTS.md（DSH 用户级规则源）"
+  }
 
   # 4. opencode.json（仅安全权限规则；已有则跳过）
   $cfg = Join-Path $target "opencode.json"
@@ -52,6 +60,15 @@ try {
     Write-Host "已创建 opencode.json（含安全权限规则）。模型/API key 由 opencode 自己管理，本套件不涉及。"
   } else {
     Write-Host "跳过 opencode.json（已存在，避免覆盖你的配置）"
+  }
+
+  $dshHome = Join-Path $HOME ".dsh"
+  if (Test-Path -LiteralPath $dshHome) {
+    Write-Host ""
+    Write-Host "检测到 DSH（$($dshHome)），DSH 侧还需手动完成："
+    Write-Host ('  1. 同步用户级规则：node "' + (Join-Path $target "check-rules.mjs") + '" --sync-dsh')
+    Write-Host ('  2. 规则库链接（可选）：New-Item -ItemType Junction -Path "' + (Join-Path $dshHome "rules") + '" -Target "' + $target + '"')
+    Write-Host ('  3. 通过 dsh-library-skills 插件注册 ' + (Join-Path $target "skills") + '，无需 ~/.dsh/skills 链接')
   }
 
   Write-Host "`n完成！重新启动 opencode 即可生效。"

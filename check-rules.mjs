@@ -1,5 +1,5 @@
 // check-rules.mjs — opencode 自我进化系统规则体检
-// 检查五项，任一失败退出码非 0：
+// 检查 L1–L8，任一失败退出码非 0：
 //   L1 索引一致性：skills/ 目录 <-> INDEX.md 双向一致（孤儿技能 / 悬空条目）
 //   L2 白熊安全   ：负面指令只允许出现在「红线兜底」节内，正文须正面引导（排除代码块/行内代码）
 //   L3 乱码检测   ：UTF-8-as-GBK 常见乱码签名零命中（含 env/*.md）
@@ -7,16 +7,24 @@
 //   L5 结构       ：kind 归属与取值、catalog 字符/关键词预算（含 whenToUse）、review-by 生命周期、env 档案字段、INDEX Kind 列
 //   L6 职责重叠   ：跨技能 Triggers 交集 ≥2 时提醒（人工判定合并或改写，不阻断）
 //   L7 红线相斥   ：不同技能「红线兜底」节对同一标识符一正一反时提醒（弱检测，不阻断）
-// 用法：node check-rules.mjs [目录]   （默认取脚本所在目录，即全局配置根）
+//   L8 常驻规则   ：两份 AGENTS 体量上限（超限失败）；~/.dsh/AGENTS.md 与库内 dsh/AGENTS.md 一致（不一致失败，--sync-dsh 同步）
+// 用法：node check-rules.mjs [目录] [--sync-dsh]   （默认取脚本所在目录，即全局配置根；--sync-dsh 仅在默认根下生效）
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditText } from './audit-docs.mjs';
 
-const root = process.argv[2]
-  ? path.resolve(process.argv[2])
-  : path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flags = new Set(args.filter((arg) => arg.startsWith('--')));
+const positional = args.filter((arg) => !arg.startsWith('--'));
+const useDefaultRoot = positional.length === 0;
+const root = useDefaultRoot
+  ? path.dirname(fileURLToPath(import.meta.url))
+  : path.resolve(positional[0]);
+for (const flag of flags) {
+  if (flag !== '--sync-dsh') console.log(`未知参数已忽略：${flag}`);
+}
 
 const NEG_RE = /禁止|不得|严禁|绝不允许|不要|\bnever\b|\bdon't\b|\bmust not\b|\bshould not\b|\bdo not\b/g;
 const POS_RE = /一律|应当|务必|先找|优先|先做|先拆|先列/g;
@@ -33,6 +41,8 @@ const KIND_CAP = {
 const SKILL_KINDS = new Set(['discipline', 'runbook', 'domain']);
 const DISCIPLINE_MAX = 8;
 const TOTAL_CHARS_WARN = 3000;
+// L8：常驻规则体量上限（字符）。这些文件每轮整份进入上下文，超限即失败；调整上限时说明理由。
+const ALWAYS_ON_CAP = { 'AGENTS.md': 2000, 'dsh/AGENTS.md': 1500 };
 
 const codeStrip = (s) =>
   s
@@ -116,7 +126,7 @@ if (fs.existsSync(path.join(root, 'dsh', 'AGENTS.md'))) targets.push(path.join('
 // 默认根（本机规则库）体检时，把 DSH 用户级 AGENTS.md 一并纳入：
 // DSH 每轮加载 ~/.dsh/AGENTS.md，它与共享库 AGENTS.md 同受白熊/乱码/墓碑约束。
 // 传入显式根（测试或审计其他目录）时保持原行为。
-if (process.argv[2] === undefined) {
+if (useDefaultRoot) {
   const home = os.homedir();
   const dshHome = process.env.DSH_HOME?.trim() || path.join(home, '.dsh');
   const agentsHome = process.env.DSH_AGENTS_HOME?.trim() || path.join(home, '.agents');
@@ -314,15 +324,44 @@ for (let i = 0; i < dirs.length; i += 1) {
   }
 }
 
-// DSH 用户级规则漂移：~/.dsh/AGENTS.md 是库内 dsh/AGENTS.md 的复制件（非链接）
-if (process.argv[2] === undefined) {
-  const libraryCopy = path.join(root, 'dsh', 'AGENTS.md');
+// —— L8 常驻规则：体量上限 + DSH 用户级副本一致（--sync-dsh 负责同步）——
+let l8Problems = 0;
+const l8fail = (msg) => {
+  l8Problems += 1;
+  failures.push(`L8 ${msg}`);
+};
+for (const [rel, cap] of Object.entries(ALWAYS_ON_CAP)) {
+  const file = path.join(root, rel);
+  if (!fs.existsSync(file)) continue;
+  const chars = read(file).length;
+  if (chars > cap) l8fail(`常驻规则超限：${rel} ${chars}/${cap} 字符，压缩后再提交`);
+}
+if (useDefaultRoot) {
   const dshHome = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh');
+  const libraryCopy = path.join(root, 'dsh', 'AGENTS.md');
   const installed = path.join(dshHome, 'AGENTS.md');
+  const normalize = (s) => s.replace(/\r\n/g, '\n');
+  if (flags.has('--sync-dsh')) {
+    if (!fs.existsSync(libraryCopy)) {
+      console.log('--sync-dsh 跳过：库内缺少 dsh/AGENTS.md');
+    } else if (!fs.existsSync(dshHome)) {
+      console.log(`--sync-dsh 跳过：${dshHome} 不存在（DSH 未配置）`);
+    } else if (fs.existsSync(installed) && normalize(read(installed)) === normalize(read(libraryCopy))) {
+      console.log(`--sync-dsh：${installed} 已是最新`);
+    } else {
+      if (fs.existsSync(installed)) {
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15).replace('T', '-');
+        const backup = `${installed}.bak-${stamp}`;
+        fs.copyFileSync(installed, backup);
+        console.log(`已备份旧副本：${backup}`);
+      }
+      fs.copyFileSync(libraryCopy, installed);
+      console.log(`已同步：${libraryCopy} -> ${installed}`);
+    }
+  }
   if (fs.existsSync(libraryCopy) && fs.existsSync(installed)) {
-    const normalize = (s) => s.replace(/\r\n/g, '\n');
-    if (normalize(fs.readFileSync(libraryCopy, 'utf8')) !== normalize(fs.readFileSync(installed, 'utf8'))) {
-      warn('DSH 用户级规则未同步：~/.dsh/AGENTS.md 与库内 dsh/AGENTS.md 内容不一致，重新复制一份');
+    if (normalize(read(libraryCopy)) !== normalize(fs.readFileSync(installed, 'utf8'))) {
+      l8fail('DSH 用户级规则未同步：~/.dsh/AGENTS.md 与库内 dsh/AGENTS.md 不一致，运行 node check-rules.mjs --sync-dsh 同步');
     }
   }
 }
@@ -342,6 +381,7 @@ console.log(`L4 文档审计: ${l4High} 高置信 / ${l4Candidates} 复查候选
 console.log(`L5 结构: ${l5Problems} 问题`);
 console.log(`L6 职责重叠: ${l6Count} 组候选`);
 console.log(`L7 红线相斥: ${l7Count} 组候选`);
+console.log(`L8 常驻: ${l8Problems} 问题`);
 if (warnings.length) {
   console.log(`提醒（不改退出码）:`);
   warnings.forEach((item) => console.log('  ! ' + item));

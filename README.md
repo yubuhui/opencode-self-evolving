@@ -7,24 +7,26 @@
 
 A configuration kit that turns [opencode](https://opencode.ai) into a **self-improving agent** with **built-in engineering standards**. Install it and opencode will:
 
-- **Learn automatically** — after solving a hard problem, hitting a pitfall, or discovering a reusable pattern, it writes a reusable *skill* on its own and registers it.
+- **Learn automatically** — when a verified solution, pitfall, or pattern is likely to recur and no skill covers it, it writes a reusable *skill* and registers it.
 - **Self-maintain** — keeps skills in sync with the codebase and detects conflicts (index drift / overlapping responsibilities / contradicting rules).
-- **Enforce standards** — every project inherits a quality baseline, phased refactoring, safe file-encoding, a plan-review gate, and a testing gate.
+- **Enforce standards** — every project inherits a quality baseline, phased refactoring for large changes, safe file-encoding, plan review for norm changes, and a lightweight testing gate.
 
 ## Why it's different
 
-Most setups ship a fixed prompt. This kit is a **meta-layer on top of opencode's skill system**: it teaches opencode *how to build its own tooling*, then gates every real change behind subagent-driven planning and automated checks.
+Most setups ship a fixed prompt. This kit is a **meta-layer on top of opencode's skill system**: it teaches opencode *how to build its own tooling*, then adds subagent-driven planning and automated checks where a change needs them.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  T[Task] --> P[plan-review<br/>subagent plan + review gate]
+  T[Task] --> V[test-verification<br/>direct path first, then risk-based checks]
+  T -->|large change| E[phased-refactor-and-report<br/>implement → verify → commit]
+  T -->|norm or skill-system change| P[plan-review<br/>subagent plan + checklist review]
   P -->|fail, max 2 rounds| P
-  P -->|approved| E[phased-refactor-and-report<br/>implement → test → commit]
-  E --> V[test-verification<br/>discover tests + completion gate]
-  V -->|all pass| D[Done + 5-element report]
-  D --> L[auto-skill-creator<br/>learn → write skill → index]
+  P -->|approved| E
+  E --> V
+  V -->|done| D[Done]
+  D --> L[auto-skill-creator<br/>learn only if verified, recurring, uncovered]
   L --> T
 ```
 
@@ -57,13 +59,13 @@ The kit installs into `~/.config/opencode/` (AGENTS.md + skills + a minimal `ope
 
 ## Use with DeepSeek Harness (DSH)
 
-The same rules and skills work in DeepSeek Harness. DSH loads user-global instructions from `~/.dsh/AGENTS.md` and discovers skills from `~/.dsh/skills`, `~/.agents/skills`, and project `.dsh/skills`.
+The same rules and skills work in DeepSeek Harness. DSH loads user-global instructions from `~/.dsh/AGENTS.md`, reads the shared library through the `dsh-library-skills` plugin, and discovers `~/.agents/skills` and project `.dsh/skills`.
 
 1. Install the kit as above (it lands in `~/.config/opencode/`).
-2. Copy the DSH rules: `cp dsh/AGENTS.md ~/.dsh/AGENTS.md` (back up an existing file first). On Windows the target is `%USERPROFILE%\.dsh\AGENTS.md`.
+2. Sync the DSH rules: `node check-rules.mjs --sync-dsh` copies `dsh/AGENTS.md` to `~/.dsh/AGENTS.md` (an existing file is backed up first; `~/.dsh` must exist). On Windows the target is `%USERPROFILE%\.dsh\AGENTS.md`.
 3. Point DSH at the shared library:
-   - macOS/Linux: `ln -s ~/.config/opencode/skills ~/.dsh/skills` and `ln -s ~/.config/opencode ~/.dsh/rules`
-   - Windows: `New-Item -ItemType Junction -Path "$env:USERPROFILE\.dsh\skills" -Target "$env:USERPROFILE\.config\opencode\skills"` and the same for `rules` → `$env:USERPROFILE\.config\opencode`
+   - macOS/Linux: `ln -s ~/.config/opencode ~/.dsh/rules`. The shared skills are registered through the `dsh-library-skills` plugin, so no `~/.dsh/skills` link is needed.
+   - Windows: `New-Item -ItemType Junction -Path "$env:USERPROFILE\.dsh\rules" -Target "$env:USERPROFILE\.config\opencode"`. No `skills` junction is needed; the `dsh-library-skills` plugin registers the shared skills.
 4. Start a new DSH session. `~/.dsh/AGENTS.md` is loaded every session, skills appear in the session catalog, and the rule self-check runs with `node ~/.dsh/rules/check-rules.mjs`.
 
 > DSH also supports project-level `.dsh/skills` and the shared `~/.agents/skills` root; the `SKILL.md` files here follow the same open format.
@@ -71,7 +73,7 @@ The same rules and skills work in DeepSeek Harness. DSH loads user-global instru
 ## Verify
 
 ```bash
-npm test   # check-rules.mjs: L1 index / L2 white-bear / L3 mojibake / L4 doc tombstones / L5 kind+budget / L6 trigger overlap / L7 redline conflict + node --test
+npm test   # check-rules.mjs: L1 index / L2 white-bear / L3 mojibake / L4 doc tombstones / L5 kind+budget / L6 trigger overlap / L7 redline conflict / L8 always-on budget + DSH copy drift + node --test
 ```
 
 ## License
@@ -108,9 +110,9 @@ opencode 支持从全局配置目录加载 `skills/` 下的技能和 `AGENTS.md`
 ```
 opencode-self-evolving/
 ├── AGENTS.md                       # 全局 always-on 指令（6 个核心块）
-├── check-rules.mjs                 # 规则体检脚本（L1 索引 / L2 白熊 / L3 乱码 / L4 文档墓碑 / L5 结构预算 / L6 职责重叠 / L7 红线相斥）
+├── check-rules.mjs                 # 规则体检脚本（L1 索引 / L2 白熊 / L3 乱码 / L4 文档墓碑 / L5 结构预算 / L6 职责重叠 / L7 红线相斥 / L8 常驻预算与 DSH 副本）
 ├── audit-docs.mjs                  # 文档墓碑扫描器（--changed / --staged）
-├── package.json                    # npm test = check-rules (L1-L7) + node --test
+├── package.json                    # npm test = check-rules (L1-L8) + node --test
 ├── test/                           # 规则工具单测（node --test）
 ├── git-hooks/                      # 可选：全局 pre-commit 文档审计（默认不启用）
 ├── skills/
@@ -160,20 +162,20 @@ iex (irm https://raw.githubusercontent.com/yubuhui/opencode-self-evolving/main/i
 脚本会：
 1. 拷贝 `AGENTS.md`（已有则先备份为 `.bak-时间戳`）。
 2. 拷贝 `skills/` 到 `~/.config/opencode/skills/`。
-3. 安装自检工具（`check-rules.mjs`、`audit-docs.mjs`、`test/`、`package.json`，`npm test` 可自检 L1-L7 + 单测）；`git-hooks/` 一并拷贝但默认不启用。
+3. 安装自检工具（`check-rules.mjs`、`audit-docs.mjs`、`test/`、`package.json`、`dsh/AGENTS.md`，`npm test` 可自检 L1-L8 + 单测）；`git-hooks/` 一并拷贝但默认不启用。
 4. 若无 `opencode.json` 则创建（**仅安全权限规则**）；已有则跳过，不覆盖你的配置。
 
 > **模型 / API key 由 opencode 自己配置**（`opencode auth login` 或你自己的 provider 设置），**本套件完全不涉及**。安装完成后**重启 opencode** 即生效。
 
 ## DSH（DeepSeek Harness）支持
 
-同一套规则和技能也能用于 DSH。DSH 会加载用户级 `~/.dsh/AGENTS.md`，技能从 `~/.dsh/skills`、`~/.agents/skills` 和项目 `.dsh/skills` 发现。
+同一套规则和技能也能用于 DSH。DSH 会加载用户级 `~/.dsh/AGENTS.md`，共享技能库通过 `dsh-library-skills` 插件注册，并发现 `~/.agents/skills` 与项目 `.dsh/skills`。
 
 1. 先按上面的方式安装套件（落在 `~/.config/opencode/`）。
-2. 复制 DSH 规则：`cp dsh/AGENTS.md ~/.dsh/AGENTS.md`（已有文件先备份）；Windows 目标为 `%USERPROFILE%\.dsh\AGENTS.md`。
+2. 同步 DSH 规则：`node check-rules.mjs --sync-dsh` 把 `dsh/AGENTS.md` 复制到 `~/.dsh/AGENTS.md`（已有文件先备份，需要 `~/.dsh` 目录存在）；Windows 目标为 `%USERPROFILE%\.dsh\AGENTS.md`。
 3. 让 DSH 看到共享库：
-   - macOS/Linux：`ln -s ~/.config/opencode/skills ~/.dsh/skills`、`ln -s ~/.config/opencode ~/.dsh/rules`
-   - Windows：`New-Item -ItemType Junction -Path "$env:USERPROFILE\.dsh\skills" -Target "$env:USERPROFILE\.config\opencode\skills"`；`rules` 同理指向 `$env:USERPROFILE\.config\opencode`
+   - macOS/Linux：`ln -s ~/.config/opencode ~/.dsh/rules`；共享技能库由 `dsh-library-skills` 插件注册，无需 `~/.dsh/skills` 链接。
+   - Windows：`New-Item -ItemType Junction -Path "$env:USERPROFILE\.dsh\rules" -Target "$env:USERPROFILE\.config\opencode"`；无需 `skills` 链接（共享技能库由 `dsh-library-skills` 插件注册）。
 4. 新开 DSH 会话：`~/.dsh/AGENTS.md` 每轮加载，技能出现在会话目录里；自检命令 `node ~/.dsh/rules/check-rules.mjs`。
 
 > DSH 也支持项目级 `.dsh/skills` 和共享根 `~/.agents/skills`，这里的 `SKILL.md` 采用同一开放格式，可直接复用。
@@ -191,18 +193,20 @@ iex (irm https://raw.githubusercontent.com/yubuhui/opencode-self-evolving/main/i
 | 技能 | 作用 |
 |------|------|
 | **auto-skill-creator** | 自我进化核心。何时建技能、怎么写、怎么同步过时技能、怎么检测冲突（索引一致/白熊/乱码/墓碑/预算自动，触发词交集与红线相斥提醒后人工判定） |
-| **quality-baseline** | 五项质量底线：代码结构清晰 / 开发维护方便 / 界面外观统一 / 操作逻辑一致 / 动画效果合适。互相约束，禁止为单一项牺牲另一项 |
-| **phased-refactor-and-report** | 大型改造必须拆阶段（实现→测试→提交），失败可独立回滚；非平凡任务完成后必须报告 原状/计划/实际/偏差原因/验收指引（用户界面操作步骤） |
-| **plan-review** | 大型/涉规范任务先由子代理出《开发计划》并落盘，主进程按硬清单复核通过才开工（退回重出上限 2 轮） |
-| **test-verification** | 先探测项目测试栈，把每阶段落到可执行验证命令；完成前跑受影响范围测试才算真完成（完成门禁） |
+| **quality-baseline** | 五项质量底线：结构清晰 / 升级维护方便 / 界面统一 / 操作一致 / 动效合适。互相约束，先找两全方案，再取舍 |
+| **phased-refactor-and-report** | 大型改造拆阶段（实现→验证→提交），失败可独立回滚；大型改造完成后报告 原状/计划/实际/偏差原因/验收指引（用户界面操作步骤） |
+| **plan-review** | 涉规范、红线或技能体系的改动先由子代理出《开发计划》并落盘，主进程按清单复核通过后执行（退回重出上限 2 轮）；普通大型改造走 DSH plan mode |
+| **test-verification** | 从直接路径与已知缺陷起步，先跑直接相关的检查，再按风险追加；用实际运行结果判定完成 |
 | **white-bear-safe-rules** | 写规则/规范时遵循白熊安全三原则：禁令必配正面替代、行为指令与诊断信息分离、正面先行红线兜底 |
 | **powershell-utf8-safety** | Windows 写含中文文件必须用 UTF-8（PowerShell 默认 ANSI/GBK 会破坏中文），附乱码检测签名 |
 
+完整清单与各技能的 kind 见 `skills/INDEX.md`。
+
 ## 自定义
 
-- 想加自己的规范：在 `skills/` 下新建 `<名称>/SKILL.md`，格式参考现有技能（frontmatter 的 `name` + `description` 带触发词），并登记进 `INDEX.md`。opencode 会自动加载。
+- 想加自己的规范：在 DSH 中用 `skill_scaffold` 工具新建，它校验 kind、预算、触发词重叠，并登记 INDEX；手动新建时参考现有技能的 frontmatter（`name`、`kind`、`description` 带 `Triggers:`；runbook 另需 `review-by`）。opencode 会自动加载。
 - 想改默认纪律：直接编辑对应 SKILL.md 或 AGENTS.md 里的段落。
-- 技能冲突时：遵循 auto-skill-creator 的 L1/L2/L3 检测规则排查。
+- 技能冲突时：先看 `check-rules.mjs` 的 L6/L7 候选，再人工判定合并或改写。
 
 ## 安全说明
 

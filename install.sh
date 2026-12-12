@@ -27,7 +27,7 @@ echo "Installed AGENTS.md"
 cp -r "$SRC/skills/." "$TARGET/skills/"
 echo "Installed skills/"
 
-# 3. self-check tooling (npm test = check-rules L1-L7 + node --test)
+# 3. self-check tooling (npm test = check-rules L1-L8 + node --test)
 cp "$SRC/check-rules.mjs" "$TARGET/check-rules.mjs"
 cp "$SRC/audit-docs.mjs" "$TARGET/audit-docs.mjs"
 mkdir -p "$TARGET/test" "$TARGET/git-hooks"
@@ -36,12 +36,27 @@ cp -r "$SRC/git-hooks/." "$TARGET/git-hooks/"
 cp "$SRC/package.json" "$TARGET/package.json"
 echo "Installed self-check tooling (npm test); git-hooks copied but not enabled"
 
+# 3b. dsh/AGENTS.md — DSH 用户级规则源（check-rules.mjs --sync-dsh 据此同步 ~/.dsh/AGENTS.md）
+if [ -f "$SRC/dsh/AGENTS.md" ]; then
+  mkdir -p "$TARGET/dsh"
+  cp "$SRC/dsh/AGENTS.md" "$TARGET/dsh/AGENTS.md"
+  echo "Installed dsh/AGENTS.md (DSH user rules source)"
+fi
+
 # 4. opencode.json — safety permission rules only; never overwrite an existing config
 if [ ! -f "$TARGET/opencode.json" ]; then
   cp "$SRC/opencode.json.example" "$TARGET/opencode.json"
   echo "Created opencode.json (safety permission rules). Your model/API key is managed by opencode itself — this kit does not touch it."
 else
   echo "Skipped opencode.json (already exists)"
+fi
+
+if [ -d "$HOME/.dsh" ]; then
+  echo ""
+  echo "Detected DSH (~/.dsh). Remaining manual steps on the DSH side:"
+  echo "  1. Sync user rules:        node \"$TARGET/check-rules.mjs\" --sync-dsh"
+  echo "  2. Rules link (optional):  ln -s \"$TARGET\" \"$HOME/.dsh/rules\""
+  echo "  3. Register $TARGET/skills through the dsh-library-skills plugin (no ~/.dsh/skills link needed)"
 fi
 
 echo ""
