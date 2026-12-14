@@ -29,6 +29,10 @@ try {
   Copy-Item -LiteralPath (Join-Path $src.FullName "AGENTS.md") -Destination $agents -Force
   Write-Host "已安装 AGENTS.md"
 
+  # 1b. README.md — 用户文档；自检 test/readme-index.test.mjs 会读取
+  Copy-Item -LiteralPath (Join-Path $src.FullName "README.md") -Destination (Join-Path $target "README.md") -Force
+  Write-Host "已安装 README.md"
+
   # 2. 技能目录
   $skillDst = Join-Path $target "skills"
   New-Item -ItemType Directory -Path $skillDst -Force | Out-Null

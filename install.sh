@@ -23,6 +23,10 @@ fi
 cp "$SRC/AGENTS.md" "$TARGET/AGENTS.md"
 echo "Installed AGENTS.md"
 
+# 1b. README.md — user docs; read by test/readme-index.test.mjs
+cp "$SRC/README.md" "$TARGET/README.md"
+echo "Installed README.md"
+
 # 2. skills/ (merge over existing global skills)
 cp -r "$SRC/skills/." "$TARGET/skills/"
 echo "Installed skills/"
