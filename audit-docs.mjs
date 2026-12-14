@@ -360,8 +360,12 @@ export function main(argv = process.argv.slice(2)) {
 
 const isMain = (() => {
   if (!process.argv[1]) return false;
-  const arg = path.resolve(process.argv[1]);
-  const self = path.resolve(fileURLToPath(import.meta.url));
+  const resolveReal = (p) => {
+    const resolved = path.resolve(p);
+    try { return fs.realpathSync(resolved); } catch { return resolved; }
+  };
+  const arg = resolveReal(process.argv[1]);
+  const self = resolveReal(fileURLToPath(import.meta.url));
   return process.platform === 'win32' ? arg.toLowerCase() === self.toLowerCase() : arg === self;
 })();
 
